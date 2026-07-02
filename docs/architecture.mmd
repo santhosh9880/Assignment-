@@ -1,0 +1,17 @@
+flowchart TB
+    Dev[Developer: git push] --> GHA[GitHub Actions: test, build, deploy]
+    GHA -->|SSH deploy| EC2
+    GHA -->|s3 cp backup| S3
+    GHA -.->|CloudFront edge, HTTPS| CF[CloudFront]
+    CF --> EC2
+
+    subgraph AWS[AWS Account - Free Tier]
+        IAM[IAM Role: scoped S3 + CloudWatch access] -.-> EC2
+        subgraph SG[Security Group: 22 admin-only, 80, 443]
+            EC2[EC2 t2.micro: nginx + Node.js API + CW Agent]
+        end
+        EC2 -->|access & app logs, metrics| CW[CloudWatch: Logs, Dashboards, Alarms]
+        EC2 -->|build backups| S3[S3 Bucket]
+    end
+
+    K6[k6 load test] -->|HTTP traffic| CF

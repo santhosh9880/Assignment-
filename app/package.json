@@ -1,0 +1,14 @@
+{
+  "name": "devops-assignment-app",
+  "version": "1.0.0",
+  "description": "Sample Node.js API for DevOps Free Tier assignment",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "morgan": "^1.10.0"
+  }
+}

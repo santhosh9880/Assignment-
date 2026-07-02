@@ -1,0 +1,80 @@
+name: CI/CD - Build, Test, Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: app/package.json
+
+      - name: Install dependencies
+        run: npm install --omit=dev
+
+      - name: Run smoke test
+        run: npm test
+
+      - name: Package app
+        run: tar -czf ../app-build.tar.gz .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-build
+          path: app-build.tar.gz
+
+  deploy:
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-build
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      # Backup every build to S3 (versioned bucket = simple release history)
+      - name: Upload build backup to S3
+        run: |
+          aws s3 cp app-build.tar.gz s3://${{ secrets.S3_BUCKET_NAME }}/builds/app-build-${{ github.sha }}.tar.gz
+
+      - name: Deploy to EC2 over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ec2-user
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            mkdir -p ~/app
+            aws s3 cp s3://${{ secrets.S3_BUCKET_NAME }}/builds/app-build-${{ github.sha }}.tar.gz ~/app-build.tar.gz
+            tar -xzf ~/app-build.tar.gz -C ~/app
+            cd ~/app && npm install --omit=dev
+            sudo cp devops-app.service /etc/systemd/system/ 2>/dev/null || true
+            sudo systemctl daemon-reload
+            sudo systemctl restart devops-app
+            sudo systemctl enable devops-app
+            curl -sf http://localhost:3000/health || (echo "Health check failed" && exit 1)
+
+      - name: Verify deployment
+        run: |
+          sleep 5
+          curl -sf http://${{ secrets.EC2_HOST }}/health && echo "Deployment verified ✔"
